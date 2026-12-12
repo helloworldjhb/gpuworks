@@ -3,7 +3,7 @@ import type { EvaluateResponse, InferenceSpec } from "../../api";
 import CopyButton from "../../components/CopyButton";
 import { Badge } from "../../components/ui/badge";
 import { Spinner } from "../../ui-kit/Spinner";
-import { predicateLabel, templatePublication } from "../inferenceTemplateFlat";
+import { predicateLabel } from "../inferenceTemplateFlat";
 import { SpecAssets, SpecModels } from "./SpecDependencies";
 import { SpecDetailRow, SpecDetailTable } from "./SpecDetailTable";
 
@@ -17,10 +17,9 @@ export default function SpecRuntime({ spec, preview, loading, online }: {
 }) {
   const { t } = useTranslation("inferenceTemplates");
   const commandTitle = t("flat.commandPreview");
-  const publication = templatePublication(spec);
   return <div className="flex min-w-0 flex-col gap-4">
     <SpecDetailTable label={t("detail.configuration")}>
-      {publication && <SpecDetailRow label={t("detail.source")}>{publication.channel} · {publication.version}</SpecDetailRow>}
+      {spec.catalog_version && <SpecDetailRow label={t("detail.source")}>{spec.catalog_channel} · {spec.catalog_version}</SpecDetailRow>}
       {online && <>
         <SpecDetailRow label={t("detail.engine")}>{spec.engine} · {spec.quantization}</SpecDetailRow>
         <SpecDetailRow label={t("online.image")}><CopyableValue value={spec.image} /></SpecDetailRow>

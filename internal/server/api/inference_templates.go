@@ -215,6 +215,80 @@ func (a *apiHandlers) getInferenceTemplate(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, http.StatusOK, view)
 }
 
+func (a *apiHandlers) cloneInferenceTemplate(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		SpecSource    string `json:"spec_source"`
+		SpecName      string `json:"spec_name"`
+		SourceModelID string `json:"source_model_id"`
+		ModelID       string `json:"model_id"`
+		DisplayTitle  string `json:"display_title"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	a.catalogWrite.Lock()
+	defer a.catalogWrite.Unlock()
+	source, err := a.d.Store.InferenceModelByModelID(input.SourceModelID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err)
+		return
+	}
+	if !selectPortableSpecs(w, source, input.SpecSource, input.SpecName) {
+		return
+	}
+	modelID := strings.ToLower(strings.TrimSpace(input.ModelID))
+	if modelID == "" {
+		modelID = source.ModelID + "-copy"
+		for suffix := 2; ; suffix++ {
+			if _, err := a.d.Store.InferenceModelByModelID(modelID); errors.Is(err, store.ErrNotFound) {
+				break
+			} else if err != nil {
+				writeErr(w, http.StatusInternalServerError, err)
+				return
+			}
+			modelID = fmt.Sprintf("%s-copy-%d", source.ModelID, suffix)
+		}
+	}
+	if err := inferencecatalog.ValidateModelID(modelID); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	clone := *source
+	clone.ID, clone.ModelID, clone.Source = 0, modelID, "user"
+	clone.PackageDigest = ""
+	clone.Specs = append([]store.InferenceSpecRow(nil), source.Specs...)
+	if title := strings.TrimSpace(input.DisplayTitle); title != "" {
+		clone.DisplayTitle = title
+	} else {
+		clone.DisplayTitle = strings.TrimSpace(source.DisplayTitle + " Copy")
+	}
+	for index := range clone.Specs {
+		clone.Specs[index].ID = 0
+		clone.Specs[index].ModelID = 0
+	}
+	packageDigest, packageCreated, err := a.prepareInferenceTemplateClone(*source, &clone)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := a.d.Store.ImportUserInferenceCatalog([]store.InferenceModel{clone}, false); err != nil {
+		a.removeCatalogPackageOnFailure(packageDigest, packageCreated)
+		status := http.StatusBadRequest
+		if errors.Is(err, store.ErrInferenceCatalogConflict) {
+			status = http.StatusConflict
+		}
+		writeErr(w, status, err)
+		return
+	}
+	created, err := a.d.Store.InferenceModelByModelID(modelID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	a.pruneUnreferencedCatalogPackages()
+	writeJSON(w, http.StatusCreated, inferenceTemplateView(*created))
+}
+
 func (a *apiHandlers) summarizeInferenceTemplates(w http.ResponseWriter, r *http.Request) {
 	models, err := a.d.Store.ListInferenceModels()
 	if err != nil {
@@ -453,7 +527,6 @@ func inferenceTemplateView(model store.InferenceModel) dto.InferenceTemplate {
 		view := dto.InferenceSpecDTO{ID: spec.ID, Source: spec.Source, Name: spec.Name, DisplayNameZHCN: spec.DisplayNameZHCN, DisplayNameEN: spec.DisplayNameEN, Scenario: spec.Scenario, Engine: spec.Engine, Image: spec.Image, Quantization: spec.Quantization, WeightBytes: spec.WeightBytes, RuntimeWeightBytes: spec.RuntimeWeightBytes, ShmBytes: spec.ShmBytes, MemlockUnlimited: spec.MemlockUnlimited, StartTimeoutSec: spec.StartTimeoutSec, CPULimitMillis: spec.CPULimitMillis, MemoryLimitBytes: spec.MemoryLimitBytes, PreStartScript: spec.PreStartScript, PDPolicy: spec.PDPolicy, MultiNode: spec.MultiNode.Effective(), PDMode: spec.PDMode, ManualCommand: spec.ManualCommand}
 		view.PDRoles = pdRoleShapesView(spec.PDRoles)
 		view.CatalogChannel, view.CatalogVersion = spec.CatalogChannel, spec.CatalogVersion
-		view.NightlyVersion = spec.LegacyNightlyVersion()
 		if sources, _ := inferencecatalog.DecodeWeightSources(spec.WeightSources); sources != nil {
 			view.WeightSources = make([]dto.WeightSource, 0, len(sources))
 			for _, source := range sources {

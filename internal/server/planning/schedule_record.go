@@ -59,13 +59,14 @@ type ScheduleNetwork struct {
 // ComputeNetworkRecord is the compute network a distributed or PD rank
 // advertised itself on.
 type ComputeNetworkRecord struct {
-	Name       string   `json:"name"`
-	Management bool     `json:"management"`
-	Type       string   `json:"type"`
-	Interface  string   `json:"interface"`
-	IP         string   `json:"ip"`
-	LinkLayer  string   `json:"link_layer,omitempty"`
-	HCAs       []string `json:"hcas,omitempty"`
+	Name       string `json:"name"`
+	Management bool   `json:"management"`
+	Type       string `json:"type"`
+	Interface  string `json:"interface"`
+	IP         string `json:"ip"`
+	LinkLayer  string `json:"link_layer,omitempty"`
+
+	HCAs []string `json:"hcas,omitempty"`
 }
 
 // NewScheduleRecord is the record of one launch plan. explainNetwork records

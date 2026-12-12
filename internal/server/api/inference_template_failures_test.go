@@ -53,30 +53,25 @@ func TestOnlineTemplatesRejectInvalidPublicationsBeforeImport(t *testing.T) {
 	}
 }
 
-func TestOnlineSelectionErrorsKeepLegacyCodesAndDoNotWrite(t *testing.T) {
+func TestOnlineSelectionErrorsDoNotWrite(t *testing.T) {
 	run := newOfficialCatalogRun(t)
 	source := newTestChannel(t)
 	raw, digest := republishedCatalog(t)
 	source.publishTemplateCatalog(raw, digest, inferencecatalog.PackageSchemaVersion)
 	run.useChannel(source)
-	const base = "/api/v1/inference-templates/"
-	for _, route := range []struct{ path, required, missing string }{
-		{"nightly", ErrorNightlySelectionRequired, ErrorNightlySpecUnavailable},
-		{"channels/nightly", ErrorOnlineSelectionRequired, ErrorOnlineSpecUnavailable},
+	const endpoint = "/api/v1/inference-templates/channels/nightly"
+	for _, test := range []struct {
+		body   string
+		status int
+		code   string
+	}{
+		{"{", 400, ""},
+		{`{"model_id":"org/no-such-model","spec_name":"a","package_digest":"gg"}`, 400, ErrorOnlineSelectionRequired},
+		{`{"model_id":"org/no-such-model","spec_name":"a","package_digest":"` + digest + `"}`, 404, ErrorOnlineSpecUnavailable},
 	} {
-		for _, test := range []struct {
-			body   string
-			status int
-			code   string
-		}{
-			{"{", 400, ""},
-			{`{"model_id":"org/no-such-model","spec_name":"a","package_digest":"gg"}`, 400, route.required},
-			{`{"model_id":"org/no-such-model","spec_name":"a","package_digest":"` + digest + `"}`, 404, route.missing},
-		} {
-			rec := run.do("POST", base+route.path, []byte(test.body))
-			if rec.Code != test.status || !strings.Contains(rec.Body.String(), test.code) {
-				t.Fatalf("%s: %d %.200s", route.path, rec.Code, rec.Body.String())
-			}
+		rec := run.do("POST", endpoint, []byte(test.body))
+		if rec.Code != test.status || !strings.Contains(rec.Body.String(), test.code) {
+			t.Fatalf("%s: %d %.200s", test.body, rec.Code, rec.Body.String())
 		}
 	}
 	if _, err := run.store.InferenceModelByModelID("org/no-such-model"); !errors.Is(err, store.ErrNotFound) {
@@ -197,7 +192,9 @@ func TestTemplateChannelListingsReuseCachedIndexAndRequireAvailableStorage(t *te
 		t.Fatalf("cached channel list: %s", rec.Body)
 	}
 	router := chi.NewRouter()
-	h.inferenceTemplateRoutes(router)
+	h.onlineTemplateRoutes(router)
+	router.Get("/inference-templates/export/{digest}", h.exportInferenceTemplatePackage)
+	router.Post("/inference-templates/import", h.importInferenceTemplates)
 	do := func(method, path, body string, status int) {
 		t.Helper()
 		response := httptest.NewRecorder()

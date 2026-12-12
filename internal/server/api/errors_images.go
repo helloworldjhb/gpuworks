@@ -12,11 +12,6 @@ const (
 	ErrorOnlineSpecUnavailable   = "ONLINE_TEMPLATE_UNAVAILABLE"
 	ErrorOnlineSpecConflict      = "ONLINE_TEMPLATE_CONFLICT"
 
-	ErrorNightlyCatalogChanged    = "NIGHTLY_CATALOG_CHANGED"
-	ErrorNightlySelectionRequired = "NIGHTLY_TEMPLATE_SELECTION_REQUIRED"
-	ErrorNightlySpecUnavailable   = "NIGHTLY_TEMPLATE_UNAVAILABLE"
-	ErrorNightlySpecConflict      = "NIGHTLY_TEMPLATE_CONFLICT"
-
 	ErrorImageSeriesPatchInvalid         = "IMAGE_SERIES_PATCH_INVALID"
 	ErrorOfficialImageSeriesManaged      = "OFFICIAL_IMAGE_SERIES_MANAGED"
 	ErrorImageCommonArgFlagRequired      = "IMAGE_COMMON_ARG_FLAG_REQUIRED"

@@ -82,7 +82,6 @@ read GET /api/v1/inference-templates/export/{digest}
 read GET /api/v1/inference-templates/index
 read GET /api/v1/inference-templates/model/*
 read GET /api/v1/inference-templates/my-chips
-read GET /api/v1/inference-templates/nightly
 read GET /api/v1/inference-templates/organizations
 read GET /api/v1/inference-templates/schema
 read GET /api/v1/inference-templates/summary

@@ -15,13 +15,6 @@ export function templateChannelLabel(channel: string) {
   return channel.charAt(0).toUpperCase() + channel.slice(1);
 }
 
-// Early imports recorded only nightly_version. A saved deployment can outlive
-// the spec, so derive its origin from the snapshot using the same rule.
-export function templatePublication(origin?: Pick<InferenceSpec, "catalog_channel" | "catalog_version" | "nightly_version">) {
-  const version = origin?.catalog_version || origin?.nightly_version;
-  return version ? { channel: origin?.catalog_channel || "nightly", version } : undefined;
-}
-
 export function specChoiceLabel(spec: InferenceSpec, t: TFunction<"inferenceTemplates">) {
   const source = t(spec.source === "user" ? "flat.userSource" : "flat.builtInSource");
   return [source, spec.name, spec.catalog_channel, spec.catalog_version].filter(Boolean).join(" · ");

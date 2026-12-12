@@ -52,8 +52,9 @@ type Input struct {
 	// Model is the deployment's model, for a deployment without a template.
 	Model ModelFacts
 	// GPUs are the cards held by the verified ranks; GPUCount is their total.
-	GPUs      []GPUFact
-	GPUCount  int
+	GPUs     []GPUFact
+	GPUCount int
+
 	PDPolicy  *pdmode.Policies
 	PDMode    string
 	PDRoles   inferencecatalog.PDRoleShapes

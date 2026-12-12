@@ -25,7 +25,7 @@ func TestNightlyImportSelectsOnlyThePreviewedSpec(t *testing.T) {
 	raw, digest := republishedCatalog(t)
 	channel.publishTemplateCatalog(raw, digest, inferencecatalog.PackageSchemaVersion)
 	run.useChannel(channel)
-	const endpoint = "/api/v1/inference-templates/nightly"
+	const endpoint = "/api/v1/inference-templates/channels/nightly"
 	read := run.do(http.MethodGet, endpoint, nil)
 	var listing dto.OnlineTemplates
 	if read.Code != 200 || json.Unmarshal(read.Body.Bytes(), &listing) != nil || listing.Total < 2 || listing.PackageDigest != digest {
@@ -45,7 +45,7 @@ func TestNightlyImportSelectsOnlyThePreviewedSpec(t *testing.T) {
 		}
 		return b
 	}
-	if stale := run.do(http.MethodPost, endpoint, body(strings.Repeat("0", 64))); stale.Code != 409 || !strings.Contains(stale.Body.String(), ErrorNightlyCatalogChanged) {
+	if stale := run.do(http.MethodPost, endpoint, body(strings.Repeat("0", 64))); stale.Code != 409 || !strings.Contains(stale.Body.String(), ErrorOnlineCatalogChanged) {
 		t.Fatalf("stale publication: %d %s", stale.Code, stale.Body.String())
 	}
 	before, err := run.store.InferenceModelByModelID(spec.ModelID)
@@ -80,7 +80,7 @@ func TestNightlyImportSelectsOnlyThePreviewedSpec(t *testing.T) {
 			t.Fatalf("selected package: %v, specs %d", err, pkg.Manifest.Specs)
 		}
 		snapshot := deployment.SpecCatalogSelection(row, &saved, &store.Model{})
-		if snapshot.NightlyVersion != listing.Version {
+		if snapshot.CatalogChannel != "nightly" || snapshot.CatalogVersion != listing.Version || snapshot.NightlyVersion != "" {
 			t.Fatal("deployment lost its publication")
 		}
 	}
@@ -106,7 +106,7 @@ func TestNightlyConcurrentSpecImportsKeepBothPackages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		go func() { replies <- run.do(http.MethodPost, "/api/v1/inference-templates/nightly", body).Code }()
+		go func() { replies <- run.do(http.MethodPost, "/api/v1/inference-templates/channels/nightly", body).Code }()
 	}
 	for range 2 {
 		if status := <-replies; status != http.StatusOK {
@@ -163,7 +163,7 @@ func TestNightlyConcurrentSpecImportsKeepBothPackages(t *testing.T) {
 		}
 		got := reloaded.Specs[i]
 		if got.Name == changed.Name {
-			if got.Image != changed.Image || got.CatalogChannel != "" || got.CatalogVersion != "" || got.LegacyNightlyVersion() != "" {
+			if got.Image != changed.Image || got.CatalogChannel != "" || got.CatalogVersion != "" || got.NightlyVersion != "" {
 				t.Error("edited spec still claims its original publication")
 			}
 		} else if got.CatalogChannel != "nightly" || got.CatalogVersion != before.CatalogVersion || got.PackageDigest != before.PackageDigest {

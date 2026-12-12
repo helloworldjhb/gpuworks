@@ -19,6 +19,13 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+func (a *apiHandlers) onlineTemplateRoutes(r chi.Router) {
+	r.Get("/inference-templates/channels", a.templateChannels)
+	r.Get("/inference-templates/channels/{channel}", a.listOnlineTemplates)
+	r.Get("/inference-templates/channels/{channel}/spec", a.onlineTemplateDetail)
+	r.Post("/inference-templates/channels/{channel}", a.importOnlineTemplate)
+}
+
 // The picker gets its choices from the publisher's registry. Selecting one
 // does not change the distribution channel used for upgrades.
 func (a *apiHandlers) templateChannels(w http.ResponseWriter, r *http.Request) {
@@ -47,22 +54,6 @@ func (a *apiHandlers) templateChannels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, choices)
 }
 
-// The original /nightly routes have no channel parameter.
-func templateChannel(r *http.Request) string {
-	if channel := chi.URLParam(r, "channel"); channel != "" {
-		return channel
-	}
-	return distribution.ChannelNightly
-}
-
-// Legacy clients use the original error codes to offer conflict resolution.
-func onlineErrorCode(r *http.Request, code, legacy string) string {
-	if chi.URLParam(r, "channel") == "" {
-		return legacy
-	}
-	return code
-}
-
 // Keep just the last verified download. Each reader parses its own copy of
 // the catalog because spec validation normalizes the selection in place.
 type onlineCatalogSnapshot struct {
@@ -86,7 +77,7 @@ func (a *apiHandlers) readOnlineCatalog(w http.ResponseWriter, r *http.Request, 
 	ctx, cancel := context.WithTimeout(r.Context(), updatesTimeout)
 	defer cancel()
 	var empty inferencecatalog.Archive
-	channel := templateChannel(r)
+	channel := chi.URLParam(r, "channel")
 	if !distribution.KnownChannel(channel) {
 		writeProductError(w, http.StatusBadRequest, ErrorUpdateChannelInvalid, "unknown template channel", map[string]any{"channel": channel})
 		return nil, empty, false
@@ -107,7 +98,7 @@ func (a *apiHandlers) readOnlineCatalog(w http.ResponseWriter, r *http.Request, 
 		return nil, empty, false
 	}
 	if expected != "" && publication.PackageDigest != expected {
-		writeProductError(w, http.StatusConflict, onlineErrorCode(r, ErrorOnlineCatalogChanged, ErrorNightlyCatalogChanged), "the selected catalog changed; reload it before importing", nil)
+		writeProductError(w, http.StatusConflict, ErrorOnlineCatalogChanged, "the selected catalog changed; reload it before importing", nil)
 		return nil, empty, false
 	}
 	if publication.SchemaVersion > inferencecatalog.PackageSchemaVersion {
@@ -146,7 +137,7 @@ func (a *apiHandlers) listOnlineTemplates(w http.ResponseWriter, r *http.Request
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
 	writeJSON(w, http.StatusOK, dto.OnlineTemplates{
-		Channel: templateChannel(r), OnlineTemplateList: dto.NewList(items), CanImport: canRequest(r, auth.ActionTemplatesManage), Version: publication.Version, PackageDigest: publication.PackageDigest,
+		Channel: chi.URLParam(r, "channel"), OnlineTemplateList: dto.NewList(items), CanImport: canRequest(r, auth.ActionTemplatesManage), Version: publication.Version, PackageDigest: publication.PackageDigest,
 	})
 }
 
@@ -168,7 +159,7 @@ type onlineSpec struct {
 func (a *apiHandlers) onlineSelection(w http.ResponseWriter, r *http.Request, req onlineSpecSelection) *onlineSpec {
 	digest, err := hex.DecodeString(req.PackageDigest)
 	if err != nil || len(digest) != sha256.Size || req.ModelID == "" || req.SpecName == "" {
-		writeProductError(w, http.StatusBadRequest, onlineErrorCode(r, ErrorOnlineSelectionRequired, ErrorNightlySelectionRequired), "select a model and spec from an online catalog", nil)
+		writeProductError(w, http.StatusBadRequest, ErrorOnlineSelectionRequired, "select a model and spec from an online catalog", nil)
 		return nil
 	}
 	publication, archive, ok := a.readOnlineCatalog(w, r, req.PackageDigest)
@@ -177,7 +168,7 @@ func (a *apiHandlers) onlineSelection(w http.ResponseWriter, r *http.Request, re
 	}
 	catalog, tree, err := archive.SelectSpec(req.ModelID, req.SpecName)
 	if errors.Is(err, fs.ErrNotExist) {
-		writeProductError(w, http.StatusNotFound, onlineErrorCode(r, ErrorOnlineSpecUnavailable, ErrorNightlySpecUnavailable), "the selected spec is unavailable", nil)
+		writeProductError(w, http.StatusNotFound, ErrorOnlineSpecUnavailable, "the selected spec is unavailable", nil)
 		return nil
 	}
 	if err != nil {
@@ -224,7 +215,7 @@ func (a *apiHandlers) importOnlineTemplate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	rows, publication := selected.rows, selected.publication
-	channel := templateChannel(r)
+	channel := chi.URLParam(r, "channel")
 	a.catalogWrite.Lock()
 	defer a.catalogWrite.Unlock()
 	packageDigest, created, err := a.d.CatalogPackages.Put(selected.files)
@@ -238,7 +229,7 @@ func (a *apiHandlers) importOnlineTemplate(w http.ResponseWriter, r *http.Reques
 	if err := a.d.Store.ImportOnlineInferenceSpec(rows, req.Overwrite, channel, publication.Version); err != nil {
 		a.removeCatalogPackageOnFailure(packageDigest, created)
 		if errors.Is(err, store.ErrInferenceCatalogConflict) {
-			writeProductError(w, http.StatusConflict, onlineErrorCode(r, ErrorOnlineSpecConflict, ErrorNightlySpecConflict), "a user spec with this name already exists", nil)
+			writeProductError(w, http.StatusConflict, ErrorOnlineSpecConflict, "a user spec with this name already exists", nil)
 		} else {
 			writeErr(w, http.StatusInternalServerError, err)
 		}

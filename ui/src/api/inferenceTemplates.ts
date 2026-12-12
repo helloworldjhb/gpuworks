@@ -91,7 +91,6 @@ export interface OnlineTemplates {
 export interface InferenceSpec {
   catalog_channel?: string;
   catalog_version?: string;
-  nightly_version?: string;
   id: number;
   /** Set on a spec deployed only as PD, in that mode. */
   pd_mode?: string;

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"gpuworks.ai/gpuworks/internal/server/auth"
-	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
 )
 
 var update = flag.Bool("update", false, "rewrite what a test generates from the router instead of comparing with it")
@@ -36,11 +35,12 @@ const routeAnswerFields = 10
 // pathParamValues fill a route's parameters with values no row has, so a
 // request reaches the handler and changes nothing that the next one reads.
 var pathParamValues = map[string]string{
-	"{channel}": "no-such-channel",
-	"{id}":      "999999", "{uuid}": "no-such-uuid", "{prefix}": "gw-nosuchkey", "{name}": "no-such-class",
+	"{id}": "999999", "{uuid}": "no-such-uuid", "{prefix}": "gw-nosuchkey", "{name}": "no-such-class",
 	"{key}": "no-such-key", "{digest}": "no-such-digest", "{kind}": "input", "{seq}": "1",
 	"{sid}": "999999", "{storage_id}": "999999", "{externalID}": "no-such-instance",
 	"{attachmentID}": "999999", "{identityID}": "999999", "{oid}": "999999",
+
+	"{channel}": "no-such-channel",
 }
 
 func routePath(t *testing.T, pattern string) string {
@@ -123,12 +123,7 @@ func routeAnswerAs(t *testing.T, rig *tokenRig, bearer, method, pattern string, 
 // in inventory order.
 func routeAnswers(t *testing.T) []string {
 	t.Helper()
-	// The update routes and the nightly picker see a signed, reproducible publication.
-	channel := newTestChannel(t)
-	channel.publishImageCatalog([]byte(upstreamManifest))
-	archive, digest := republishedCatalog(t)
-	channel.publishTemplateCatalog(archive, digest, inferencecatalog.PackageSchemaVersion)
-	rig := newTokenRig(t, withEveryCoreMount, func(d *Deps) { d.Outside = channel.sources() })
+	rig := newTokenRig(t, withEveryCoreMount)
 	t.Cleanup(func() { _ = rig.st.Close() })
 	read, recoverable, write := rig.mint("read"), rig.mint("recoverable"), rig.mint("write")
 	memberRead := mintAs(t, rig, sessionFor(t, rig, "user"), "read")

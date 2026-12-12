@@ -19,26 +19,21 @@ const spec = { id: 1, source: "user", name: "bf16", engine: "vllm", image: "vllm
 const model = { id: 7, source: "user", model_id: "org/example", specs: [spec] };
 const wrap = (content: React.ReactNode) => <I18nextProvider i18n={i18n}><MemoryRouter>{content}</MemoryRouter></I18nextProvider>;
 
-test("clone on the deployment form requires a selected source only for ambiguous names", async context => {
+test("deployment form offers a whole-template clone only for unambiguous names", async context => {
   const calls: unknown[][] = [];
   context.mock.method(api, "cloneInferenceTemplate", async (...args: unknown[]) => { calls.push(args); return model; });
   const { message } = await import("antd");
   context.mock.method(message, "success", () => {});
   const user = userEvent.setup();
-  function bar(ambiguous: boolean, selected: boolean) {
-    return wrap(<DeploySubmitBar selectedTemplate={{ ...model, export_single_only: ambiguous }} selectedSpec={selected ? spec : undefined}
+  function bar(ambiguous: boolean) {
+    return wrap(<DeploySubmitBar selectedTemplate={{ ...model, export_single_only: ambiguous }}
       submitting={false} submit={() => assert.fail("clone should not deploy")} disabled={false} />);
   }
-  const view = render(bar(true, false));
-  const button = () => screen.getByRole("button", { name: "Clone Template" });
-  assert.equal((button() as HTMLButtonElement).disabled, true);
-  view.rerender(bar(true, true));
-  await user.click(button());
-  view.rerender(bar(false, true));
-  await user.click(button());
-  await waitFor(() => assert.deepEqual(calls, [
-    [model.model_id, undefined, undefined, spec], [model.model_id, undefined, undefined, undefined],
-  ]));
+  const view = render(bar(true));
+  assert.equal(screen.queryAllByRole("button", { name: "Clone Template" }).length, 0);
+  view.rerender(bar(false));
+  await user.click(screen.getByRole("button", { name: "Clone Template" }));
+  await waitFor(() => assert.deepEqual(calls, [[model.model_id]]));
 });
 
 test("a deployment keeps its imported channel, legacy Nightly version or local origin", () => {
@@ -60,7 +55,7 @@ test("a deployment keeps its imported channel, legacy Nightly version or local o
 });
 
 test("template details distinguish multi-node replicas and the two PD roles", () => {
-  const multi = { ...spec, nightly_version: "v1", multi_node: { replicas: 3, nodes: 2, tp: 4, pp: 2 } };
+  const multi = { ...spec, catalog_channel: "nightly", catalog_version: "v1", multi_node: { replicas: 3, nodes: 2, tp: 4, pp: 2 } };
   const view = render(wrap(<SpecRuntime loading={false} spec={multi} />));
   assert.equal(screen.queryAllByText("nightly · v1").length, 1);
   assert.equal(screen.queryAllByText("3 replicas · 2 nodes per replica · TP 4 · PP 2").length, 1);

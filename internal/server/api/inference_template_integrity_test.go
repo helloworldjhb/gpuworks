@@ -112,7 +112,7 @@ func TestOfficialCatalogKeepsUserTemplateComponents(t *testing.T) {
 	const owner = "google/gemma-4-12b-it"
 	const companion = "google/gemma-4-12b-it-assistant"
 	q := []byte(`{"package_digest":"` + digest + `","model_id":"` + owner + `","spec_name":"` + spec + `"}`)
-	imported := run.do("POST", "/api/v1/inference-templates/nightly", q)
+	imported := run.do("POST", "/api/v1/inference-templates/channels/nightly", q)
 	if imported.Code != 200 {
 		t.Fatalf("online import %d %s", imported.Code, imported.Body.String())
 	}

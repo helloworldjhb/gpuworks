@@ -84,7 +84,6 @@ type InferencePDRoleShape struct {
 type InferenceSpecDTO struct {
 	CatalogChannel string `json:"catalog_channel,omitempty"`
 	CatalogVersion string `json:"catalog_version,omitempty"`
-	NightlyVersion string `json:"nightly_version,omitempty"`
 
 	PDPolicy  *pdmode.Policies            `json:"pd_policy,omitempty"`
 	MultiNode *parallelism.MultiNodeShape `json:"multi_node,omitempty"`
