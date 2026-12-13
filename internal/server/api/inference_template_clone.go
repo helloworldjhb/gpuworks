@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"path"
 	"strings"
 	"time"
@@ -14,42 +15,121 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/store"
 )
 
+func (a *apiHandlers) cloneInferenceTemplate(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		SpecSource    string `json:"spec_source"`
+		SpecName      string `json:"spec_name"`
+		SourceModelID string `json:"source_model_id"`
+		ModelID       string `json:"model_id"`
+		DisplayTitle  string `json:"display_title"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	var created *store.InferenceModel
+	var lookupErr error
+	status := http.StatusNotFound
+	err := a.updateCatalog(func(change *catalogChange) error {
+		source, err := a.d.Store.InferenceModelByModelID(input.SourceModelID)
+		if err != nil {
+			return err
+		}
+		status, err = selectPortableSpecs(source, input.SpecSource, input.SpecName)
+		if err != nil {
+			return err
+		}
+		modelID := strings.ToLower(strings.TrimSpace(input.ModelID))
+		if modelID == "" {
+			modelID, err = a.nextTemplateCopyID(source.ModelID)
+			if err != nil {
+				status = http.StatusInternalServerError
+				return err
+			}
+		}
+		if err := inferencecatalog.ValidateModelID(modelID); err != nil {
+			status = http.StatusBadRequest
+			return err
+		}
+		clone := templateCopy(source, modelID, input.DisplayTitle)
+		change.digest, change.created, err = a.prepareInferenceTemplateClone(*source, clone)
+		if err != nil {
+			status = http.StatusInternalServerError
+			return err
+		}
+		models := []store.InferenceModel{clone}
+		change.attach(models)
+		if err := a.d.Store.ImportUserInferenceCatalog(models, false); err != nil {
+			status = catalogImportErrorStatus(err)
+			return err
+		}
+		// The insert has committed. A failed readback cannot roll it back.
+		created, lookupErr = a.d.Store.InferenceModelByModelID(modelID)
+		return nil
+	})
+	if err != nil {
+		writeErr(w, status, err)
+		return
+	}
+	if lookupErr != nil {
+		writeErr(w, http.StatusInternalServerError, lookupErr)
+		return
+	}
+	writeJSON(w, http.StatusCreated, inferenceTemplateView(*created))
+}
+
+func (a *apiHandlers) nextTemplateCopyID(sourceID string) (string, error) {
+	id := sourceID + "-copy"
+	for suffix := 2; ; suffix++ {
+		_, err := a.d.Store.InferenceModelByModelID(id)
+		if errors.Is(err, store.ErrNotFound) {
+			return id, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		id = fmt.Sprintf("%s-copy-%d", sourceID, suffix)
+	}
+}
+
+func templateCopy(source *store.InferenceModel, modelID, title string) store.InferenceModel {
+	clone := *source
+	clone.ID, clone.ModelID, clone.Source = 0, modelID, "user"
+	clone.PackageDigest = ""
+	clone.Specs = append([]store.InferenceSpecRow(nil), source.Specs...)
+	title = strings.TrimSpace(title)
+	if title != "" {
+		clone.DisplayTitle = title
+	} else {
+		clone.DisplayTitle = strings.TrimSpace(source.DisplayTitle + " Copy")
+	}
+	for index := range clone.Specs {
+		clone.Specs[index].ID = 0
+		clone.Specs[index].ModelID = 0
+	}
+	return clone
+}
+
 // prepareInferenceTemplateClone materializes model-local files under the new
 // model identity. A clone must not keep the source package digest: assets are
 // addressed by both digest and model_id, so doing so would create a catalog
 // row that previews correctly but fails only when the controller reads assets.
-func (a *apiHandlers) prepareInferenceTemplateClone(source store.InferenceModel, clone *store.InferenceModel) (string, bool, error) {
-	if clone == nil {
-		return "", false, errors.New("inference template clone is nil")
-	}
+func (a *apiHandlers) prepareInferenceTemplateClone(source store.InferenceModel, clone store.InferenceModel) (string, bool, error) {
 	files, err := a.inferenceTemplateFiles(source, clone.ModelID)
 	if err != nil {
 		return "", false, err
 	}
 	if len(files) == 0 {
-		clone.PackageDigest = ""
-		for index := range clone.Specs {
-			clone.Specs[index].PackageDigest = ""
-		}
 		return "", false, nil
 	}
 	if a.d.CatalogPackages == nil {
 		return "", false, errors.New("catalog package storage is required to clone template documentation or assets")
 	}
-	model, err := inferencecatalog.FromFlatStoreModel(*clone)
+	model, err := inferencecatalog.FromFlatStoreModel(clone)
 	if err != nil {
 		return "", false, err
 	}
 	catalog := inferencecatalog.FlatCatalog{Models: []inferencecatalog.InferenceModel{model}}
-	digest, created, err := a.persistTemplatePackage(catalog, files, "cloned")
-	if err != nil {
-		return "", false, err
-	}
-	clone.PackageDigest = digest
-	for index := range clone.Specs {
-		clone.Specs[index].PackageDigest = digest
-	}
-	return digest, created, nil
+	return a.persistTemplatePackage(catalog, files, "cloned")
 }
 
 // inferenceTemplateFiles collects the selected specs' assets from their own

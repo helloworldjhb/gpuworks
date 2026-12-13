@@ -216,18 +216,14 @@ func (a *apiHandlers) importOnlineTemplate(w http.ResponseWriter, r *http.Reques
 	}
 	rows, publication := selected.rows, selected.publication
 	channel := chi.URLParam(r, "channel")
-	a.catalogWrite.Lock()
-	defer a.catalogWrite.Unlock()
-	packageDigest, created, err := a.d.CatalogPackages.Put(selected.files)
+	err := a.updateCatalog(func(change *catalogChange) error {
+		if err := change.put(selected.files); err != nil {
+			return err
+		}
+		change.attach(rows)
+		return a.d.Store.ImportOnlineInferenceSpec(rows, req.Overwrite, channel, publication.Version)
+	})
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	for i := range rows {
-		rows[i].PackageDigest = packageDigest
-	}
-	if err := a.d.Store.ImportOnlineInferenceSpec(rows, req.Overwrite, channel, publication.Version); err != nil {
-		a.removeCatalogPackageOnFailure(packageDigest, created)
 		if errors.Is(err, store.ErrInferenceCatalogConflict) {
 			writeProductError(w, http.StatusConflict, ErrorOnlineSpecConflict, "a user spec with this name already exists", nil)
 		} else {
@@ -235,6 +231,5 @@ func (a *apiHandlers) importOnlineTemplate(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	a.pruneUnreferencedCatalogPackages()
 	writeJSON(w, http.StatusOK, dto.OnlineTemplateImported{Channel: channel, TemplateID: rows[0].ID, SpecName: req.SpecName, Version: publication.Version})
 }

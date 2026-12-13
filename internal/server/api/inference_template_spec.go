@@ -56,27 +56,31 @@ func (a *apiHandlers) inferenceTemplateYAML(w http.ResponseWriter, r *http.Reque
 // additive, so this is the removal path. Query parameters keep model_id's
 // slashes out of the path segment: DELETE /inference-templates/spec?model_id=…&spec=…
 func (a *apiHandlers) deleteInferenceTemplateSpec(w http.ResponseWriter, r *http.Request) {
-	a.catalogWrite.Lock()
-	defer a.catalogWrite.Unlock()
 	modelID := strings.TrimSpace(r.URL.Query().Get("model_id"))
 	specName := strings.TrimSpace(r.URL.Query().Get("spec"))
 	if modelID == "" || specName == "" {
 		writeProductError(w, http.StatusBadRequest, messages.ErrorInferenceSpecTargetRequired, "model_id and spec are required", nil)
 		return
 	}
-	modelDeleted, err := a.d.Store.DeleteUserInferenceSpec(modelID, specName)
+	var modelDeleted bool
+	err := a.updateCatalog(func(_ *catalogChange) error {
+		var err error
+		modelDeleted, err = a.d.Store.DeleteUserInferenceSpec(modelID, specName)
+		return err
+	})
 	a.finishInferenceTemplateDelete(w, r, modelDeleted, err)
 }
 
 func (a *apiHandlers) deleteInferenceTemplate(w http.ResponseWriter, r *http.Request) {
-	a.catalogWrite.Lock()
-	defer a.catalogWrite.Unlock()
 	modelID := strings.TrimSpace(r.URL.Query().Get("model_id"))
 	if modelID == "" {
 		writeProductError(w, http.StatusBadRequest, messages.ErrorInferenceTemplateModelRequired, "model_id is required", nil)
 		return
 	}
-	a.finishInferenceTemplateDelete(w, r, true, a.d.Store.DeleteUserInferenceTemplate(modelID))
+	err := a.updateCatalog(func(_ *catalogChange) error {
+		return a.d.Store.DeleteUserInferenceTemplate(modelID)
+	})
+	a.finishInferenceTemplateDelete(w, r, true, err)
 }
 
 func (a *apiHandlers) finishInferenceTemplateDelete(w http.ResponseWriter, r *http.Request, modelDeleted bool, err error) {
@@ -92,6 +96,5 @@ func (a *apiHandlers) finishInferenceTemplateDelete(w http.ResponseWriter, r *ht
 		}
 		return
 	}
-	a.pruneUnreferencedCatalogPackages()
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "model_deleted": modelDeleted})
 }

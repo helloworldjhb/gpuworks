@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -182,5 +184,134 @@ func TestTemplateLayoutDefaultsOnlyInView(t *testing.T) {
 	got = inferenceTemplateView(*row).Specs[0].MultiNode
 	if got.PP != 2 || got.Replicas != 3 {
 		t.Fatal("explicit values lost")
+	}
+}
+
+// Retire the real source package at the boundary between collection and
+// compression. No sleeps or assumptions about scheduling are needed.
+func TestTemplateExportSnapshotSurvivesSourceDeletion(t *testing.T) {
+	f := newFullTemplateFixture(t)
+	row, err := f.database.InferenceModelByModelID(fullTemplateID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.packages.Load(row.PackageDigest); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _, err := f.handler.snapshotTemplateExport(fullTemplateID, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.handler.catalogWrite.TryLock() {
+		t.Fatal("catalog still locked after collecting archive inputs")
+	}
+	f.handler.catalogWrite.Unlock()
+	for _, id := range []string{fullTemplateID, fullDraftID} {
+		response := httptest.NewRecorder()
+		f.handler.deleteInferenceTemplate(response, httptest.NewRequest(http.MethodDelete, "/api/v1/inference-templates?model_id="+id, nil))
+		if response.Code != http.StatusOK {
+			t.Fatalf("delete %s: %d %s", id, response.Code, response.Body.String())
+		}
+	}
+	if _, err := f.packages.Load(row.PackageDigest); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("expected the unreferenced package to be pruned: %v", err)
+	}
+	data, err := inferencecatalog.BuildPackageArchive(snapshot.catalog, snapshot.files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := inferencecatalog.ReadPackageArchive(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archive.Package.Catalog.Models) != 2 {
+		t.Fatal("archive lost the component model")
+	}
+	for name, want := range map[string][]byte{
+		fullReadmeEN:   []byte("# Full template\n"),
+		fullReadmeZHCN: []byte("# 完整模板\n"),
+		fullAssetPath:  f.asset,
+	} {
+		got, err := fs.ReadFile(archive.FS, "models/"+fullTemplateID+"/"+name)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Errorf("archive did not preserve %s: %v", name, err)
+		}
+	}
+}
+
+type catalogResponseRecorder struct {
+	*httptest.ResponseRecorder
+	handler *apiHandlers
+	locked  bool
+}
+
+func (r *catalogResponseRecorder) WriteHeader(status int) {
+	if r.handler.catalogWrite.TryLock() {
+		r.handler.catalogWrite.Unlock()
+	} else {
+		r.locked = true
+	}
+	r.ResponseRecorder.WriteHeader(status)
+}
+
+func TestTemplateWritesReleaseLockBeforeResponding(t *testing.T) {
+	f := newFullTemplateFixture(t)
+	check := func(route http.HandlerFunc, request *http.Request, want int) {
+		t.Helper()
+		r := &catalogResponseRecorder{ResponseRecorder: httptest.NewRecorder(), handler: f.handler}
+		route(r, request)
+		if r.Code != want || r.locked {
+			t.Fatalf("%s: status %d, expected %d, locked=%t", request.URL, r.Code, want, r.locked)
+		}
+	}
+	const endpoint = "/api/v1/inference-templates"
+	for _, want := range []int{http.StatusCreated, http.StatusConflict} {
+		body := strings.NewReader(`{"source_model_id":"acme/full","model_id":"acme/copy"}`)
+		check(f.handler.cloneInferenceTemplate, httptest.NewRequest(http.MethodPost, endpoint+"/clone", body), want)
+	}
+	check(f.handler.deleteInferenceTemplate, httptest.NewRequest(http.MethodDelete, endpoint+"?model_id=acme/copy", nil), http.StatusOK)
+	check(f.handler.exportTemplate, httptest.NewRequest(http.MethodGet, endpoint+"/export?model_id=acme/full&spec_source=user", nil), http.StatusBadRequest)
+}
+
+func TestCatalogChangeDiscardsOnlyNewUnreferencedPackage(t *testing.T) {
+	f := newFullTemplateFixture(t)
+	original, err := f.database.InferenceModelByModelID(fullTemplateID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, _, err := f.handler.snapshotTemplateExport(fullTemplateID, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.files["models/"+fullTemplateID+"/"+fullReadmeEN] = []byte("Conflicting update\n")
+	data, err := inferencecatalog.BuildPackageArchive(snapshot.catalog, snapshot.files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := inferencecatalog.ReadPackageArchive(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := inferencecatalog.PackageDigest(archive.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, preexisting := range []bool{false, true} {
+		if preexisting {
+			if _, created, err := f.packages.Put(archive.FS); err != nil || !created {
+				t.Fatalf("prepare existing package: created=%t err=%v", created, err)
+			}
+		}
+		w := httptest.NewRecorder()
+		f.handler.importInferenceTemplates(w, httptest.NewRequest(http.MethodPost, "/api/v1/inference-templates/import", bytes.NewReader(data)))
+		if w.Code != http.StatusConflict {
+			t.Fatalf("import: %d %s", w.Code, w.Body.String())
+		}
+		if _, err := f.packages.Load(digest); (preexisting && err != nil) || (!preexisting && !errors.Is(err, fs.ErrNotExist)) {
+			t.Fatalf("conflicting package: preexisting=%t err=%v", preexisting, err)
+		}
+		if _, err := f.packages.Load(original.PackageDigest); err != nil {
+			t.Fatalf("committed package lost after conflict: %v", err)
+		}
 	}
 }

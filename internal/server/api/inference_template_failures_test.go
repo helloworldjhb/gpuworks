@@ -141,7 +141,7 @@ func TestTemplateArchiveRejectsMissingFiles(t *testing.T) {
 		{store.InferenceModel{ModelID: "org/example", ReadmeEN: "README.en.md", PackageDigest: absent}, "README.en.md"},
 		{store.InferenceModel{ModelID: "org/example", Specs: []store.InferenceSpecRow{{Name: "s", Assets: `[{"file":"assets/entry.py"}]`, PackageDigest: absent}}}, "assets/entry.py"},
 	} {
-		if data, err := handler.buildTemplateArchive(&tc.row); err == nil || len(data) != 0 || !strings.Contains(err.Error(), tc.file) {
+		if snapshot, err := handler.collectTemplateExport(&tc.row); err == nil || snapshot != nil || !strings.Contains(err.Error(), tc.file) {
 			t.Fatalf("expected missing file %q: %v", tc.file, err)
 		}
 	}
@@ -254,21 +254,30 @@ func TestTemplateArchiveRejectsMissingOrUnreadableComponentModels(t *testing.T) 
 		t.Fatal(err)
 	}
 	const draft = "google/gemma-4-12b-it-assistant"
-	if !selectPortableSpecs(httptest.NewRecorder(), row, "upstream", "bf16-vllm-nvidia-general-speculative-draft") {
+	if _, err := selectPortableSpecs(row, "upstream", "bf16-vllm-nvidia-general-speculative-draft"); err != nil {
 		t.Fatal("missing speculative fixture")
 	}
-	if _, err := h.buildTemplateArchive(row); err != nil {
+	snapshot, err := h.collectTemplateExport(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inferencecatalog.BuildPackageArchive(snapshot.catalog, snapshot.files); err != nil {
 		t.Fatal(err)
 	}
 	row.Specs[0].Components = strings.ReplaceAll(row.Specs[0].Components, draft, "org/missing")
-	if data, err := h.buildTemplateArchive(row); err == nil || len(data) != 0 || !strings.Contains(err.Error(), "missing original model org/missing") {
+	// A missing database row is reported by package validation, after collection.
+	snapshot, err = h.collectTemplateExport(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := inferencecatalog.BuildPackageArchive(snapshot.catalog, snapshot.files); err == nil || len(data) != 0 || !strings.Contains(err.Error(), "missing original model org/missing") {
 		t.Fatalf("missing draft: %v", err)
 	}
 	// Simulate a database read failure distinctly from a missing catalog row.
 	if err := run.store.DB().Migrator().RenameTable(&store.InferenceModel{}, "unavailable_models"); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := h.buildTemplateArchive(row); err == nil || len(data) != 0 || !strings.Contains(err.Error(), "no such table") {
+	if snapshot, err := h.collectTemplateExport(row); err == nil || snapshot != nil || !strings.Contains(err.Error(), "no such table") {
 		t.Fatalf("unreadable catalog: %v", err)
 	}
 }

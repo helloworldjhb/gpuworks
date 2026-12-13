@@ -29,8 +29,14 @@ func (a *apiHandlers) exportTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source, name := q.Get("spec_source"), q.Get("spec_name")
-	archive, ok := a.exportTemplateArchive(w, modelID, source, name)
-	if !ok {
+	snapshot, status, err := a.snapshotTemplateExport(modelID, source, name)
+	if err != nil {
+		writeErr(w, status, err)
+		return
+	}
+	archive, err := inferencecatalog.BuildPackageArchive(snapshot.catalog, snapshot.files)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, catalogInvalid(err))
 		return
 	}
 	filename := modelID
@@ -45,53 +51,53 @@ func (a *apiHandlers) exportTemplate(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(archive)
 }
 
-func (a *apiHandlers) exportTemplateArchive(w http.ResponseWriter, modelID, source, name string) ([]byte, bool) {
-	// Hold a consistent view of spec rows and their packages while collecting
-	// files. A concurrent import may otherwise retire the old package.
+// The snapshot owns all archive inputs, including documentation and assets.
+// No reads from the store or the original packages are needed to validate
+// and compress it, even if another request has since retired those packages.
+type templateExportSnapshot struct {
+	catalog inferencecatalog.FlatCatalog
+	files   map[string][]byte
+}
+
+func (a *apiHandlers) snapshotTemplateExport(modelID, source, name string) (*templateExportSnapshot, int, error) {
 	a.catalogWrite.Lock()
 	defer a.catalogWrite.Unlock()
 	row, err := a.d.Store.InferenceModelByModelID(modelID)
 	if err != nil {
-		status := http.StatusInternalServerError
 		if errors.Is(err, store.ErrNotFound) {
-			status = http.StatusNotFound
+			return nil, http.StatusNotFound, err
 		}
-		writeErr(w, status, err)
-		return nil, false
+		return nil, http.StatusInternalServerError, err
 	}
-	if !selectPortableSpecs(w, row, source, name) {
-		return nil, false
+	if status, err := selectPortableSpecs(row, source, name); err != nil {
+		return nil, status, err
 	}
-	archive, err := a.buildTemplateArchive(row)
+	snapshot, err := a.collectTemplateExport(row)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, catalogInvalid(err))
-		return nil, false
+		return nil, http.StatusBadRequest, catalogInvalid(err)
 	}
-	return archive, true
+	return snapshot, 0, nil
 }
 
 // Both cloning and exporting flatten the source dimension. Never pick
 // between an identically named built-in and user spec on the user's behalf.
-func selectPortableSpecs(w http.ResponseWriter, row *store.InferenceModel, source, name string) bool {
+func selectPortableSpecs(row *store.InferenceModel, source, name string) (int, error) {
 	if (source != "" && source != "user" && source != "upstream") || (source == "") != (name == "") {
-		writeProductError(w, http.StatusBadRequest, ErrorTemplateExportSelection, "choose a spec and its source together", nil)
-		return false
+		return http.StatusBadRequest, productError(ErrorTemplateExportSelection, "choose a spec and its source together", nil)
 	}
 	if name != "" {
 		i := slices.IndexFunc(row.Specs, func(s store.InferenceSpecRow) bool { return s.Source == source && s.Name == name })
 		if i < 0 {
-			writeErr(w, http.StatusNotFound, store.ErrInferenceSpecNotFound)
-			return false
+			return http.StatusNotFound, store.ErrInferenceSpecNotFound
 		}
 		row.Specs = row.Specs[i : i+1]
 	} else if duplicateSpecNames(row.Specs) {
-		writeProductError(w, http.StatusConflict, ErrorTemplateExportSelection, "select one spec when built-in and user specs share a name", nil)
-		return false
+		return http.StatusConflict, productError(ErrorTemplateExportSelection, "select one spec when built-in and user specs share a name", nil)
 	}
-	return true
+	return 0, nil
 }
 
-func (a *apiHandlers) buildTemplateArchive(row *store.InferenceModel) ([]byte, error) {
+func (a *apiHandlers) collectTemplateExport(row *store.InferenceModel) (*templateExportSnapshot, error) {
 	model, err := inferencecatalog.FromFlatStoreModel(*row)
 	if err != nil {
 		return nil, err
@@ -104,7 +110,7 @@ func (a *apiHandlers) buildTemplateArchive(row *store.InferenceModel) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	return inferencecatalog.BuildPackageArchive(catalog, files)
+	return &templateExportSnapshot{catalog: catalog, files: files}, nil
 }
 
 // Installed identity includes source. The portable catalog instead requires a
