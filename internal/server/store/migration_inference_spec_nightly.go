@@ -3,7 +3,7 @@ package store
 import "gorm.io/gorm"
 
 func addInferenceSpecNightlyVersion(db *gorm.DB) error {
-	if db.Migrator().HasColumn(&InferenceSpecRow{}, "NightlyVersion") {
+	if !db.Migrator().HasTable(&InferenceSpecRow{}) || db.Migrator().HasColumn(&InferenceSpecRow{}, "NightlyVersion") {
 		return nil
 	}
 	return db.Migrator().AddColumn(&InferenceSpecRow{}, "NightlyVersion")
@@ -12,6 +12,9 @@ func addInferenceSpecNightlyVersion(db *gorm.DB) error {
 // The first picker recorded only a nightly version. Local and built-in specs
 // have no such version and do not acquire a publication on upgrade.
 func addInferenceSpecCatalogOrigin(db *gorm.DB) error {
+	if !db.Migrator().HasTable(&InferenceSpecRow{}) {
+		return nil
+	}
 	for _, field := range []string{"CatalogChannel", "CatalogVersion"} {
 		if !db.Migrator().HasColumn(&InferenceSpecRow{}, field) {
 			if err := db.Migrator().AddColumn(&InferenceSpecRow{}, field); err != nil {

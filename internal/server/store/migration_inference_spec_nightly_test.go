@@ -7,6 +7,20 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestInferenceSpecMigrationsSkipAbsentTable(t *testing.T) {
+	db := openRawMemory(t, "no-inference-specs")
+	for _, name := range []string{"inference_spec_nightly_version", "inference_spec_multi_node", "inference_spec_pd_policy", "inference_spec_catalog_origin"} {
+		t.Run(name, func(t *testing.T) {
+			if err := migrationByName(t, name).Apply(db); err != nil {
+				t.Fatal(err)
+			}
+			if db.Migrator().HasTable(&InferenceSpecRow{}) {
+				t.Fatal("migration created the missing inference_specs table")
+			}
+		})
+	}
+}
+
 func TestNightlyPublicationMigrationPreservesOlderSpecs(t *testing.T) {
 	s := newTestStore(t)
 	t.Cleanup(func() { _ = s.Close() })

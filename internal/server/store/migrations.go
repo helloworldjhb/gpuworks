@@ -1433,13 +1433,13 @@ var migrations = []migration{
 	{Version: 317, Name: "pushed_state_tenant_capacity", Apply: createTenantCapacityTable},
 	{Version: 318, Name: "inference_spec_nightly_version", Apply: addInferenceSpecNightlyVersion},
 	{Version: 319, Name: "inference_spec_multi_node", Apply: func(db *gorm.DB) error {
-		if db.Migrator().HasColumn(&InferenceSpecRow{}, "MultiNode") {
+		if !db.Migrator().HasTable(&InferenceSpecRow{}) || db.Migrator().HasColumn(&InferenceSpecRow{}, "MultiNode") {
 			return nil
 		}
 		return db.Migrator().AddColumn(&InferenceSpecRow{}, "MultiNode")
 	}},
 	{Version: 320, Name: "inference_spec_pd_policy", Apply: func(db *gorm.DB) error {
-		if db.Migrator().HasColumn(&InferenceSpecRow{}, "PDPolicy") {
+		if !db.Migrator().HasTable(&InferenceSpecRow{}) || db.Migrator().HasColumn(&InferenceSpecRow{}, "PDPolicy") {
 			return nil
 		}
 		return db.Migrator().AddColumn(&InferenceSpecRow{}, "PDPolicy")
