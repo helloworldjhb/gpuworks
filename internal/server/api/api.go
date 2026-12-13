@@ -301,6 +301,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			// Inference templates and deployments.
 			r.Get("/inference-templates", a.listInferenceTemplates)
 			r.Get("/inference-templates/index", a.listInferenceTemplateIndex)
+			a.onlineTemplateRoutes(r)
 			r.Get("/inference-templates/organizations", a.listInferenceTemplateOrganizations)
 			r.Get("/inference-templates/chips", a.listTemplateChips)
 			r.Get("/inference-templates/my-chips", a.listDetectedTemplateChips)
@@ -308,6 +309,7 @@ func routerAt(d Deps, now func() time.Time, policies ...auth.SessionPolicy) http
 			r.Get("/inference-templates/summary", a.summarizeInferenceTemplates)
 			r.Get("/inference-templates/weight-models", a.listTemplateWeightModels)
 			r.Get("/inference-templates/weight-source-probe", a.probeTemplateWeightSource)
+			r.Get("/inference-templates/export", a.exportTemplate)
 			r.Get("/inference-templates/export/{digest}", a.exportInferenceTemplatePackage)
 			r.Get("/inference-templates/model/*", a.getInferenceTemplate)
 			r.Get("/inference-templates/yaml", a.inferenceTemplateYAML)
